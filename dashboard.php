@@ -17,37 +17,46 @@ $stmt2->execute();
 $row2 = $stmt2->get_result()->fetch_assoc();
 $empname = $row2['empname'] ?? '';
 
-$stmt2b = $conn->prepare("SELECT payroll_no FROM tbl_payroll_list WHERE team_leader = ? AND payroll_status = 'Active' ORDER BY payroll_no DESC LIMIT 1");
+// Latest active/open payroll of this team leader
+$stmt2b = $conn->prepare("
+    SELECT payroll_no
+    FROM tbl_payroll_list
+    WHERE team_leader = ?
+      AND payroll_status IN ('Active', 'Open')
+    ORDER BY payroll_no DESC
+    LIMIT 1
+");
 $stmt2b->bind_param("s", $emm);
 $stmt2b->execute();
 $activeRow = $stmt2b->get_result()->fetch_assoc();
 $payroll_no = $activeRow['payroll_no'] ?? $row2['payroll_no'] ?? null;
+
 function getCount($conn, $payroll_no, $status = null)
 {
+    if ($payroll_no === null || $payroll_no === '') {
+        return 0;
+    }
+
     if ($status === null) {
         $stmt = $conn->prepare("
-            SELECT COUNT(*) as total 
-            FROM ect_clean_list e
-            INNER JOIN tbl_payroll_list p ON e.payroll_no = p.payroll_no
-            WHERE e.payroll_no = ? 
-              AND p.payroll_status = 'Active'
-              AND e.status IS NULL
+            SELECT COUNT(*) as total
+            FROM ect_clean_list
+            WHERE payroll_no = ?
+              AND status IS NULL
         ");
         $stmt->bind_param("s", $payroll_no);
     } else {
         $stmt = $conn->prepare("
-            SELECT COUNT(*) as total 
-            FROM ect_clean_list e
-            INNER JOIN tbl_payroll_list p ON e.payroll_no = p.payroll_no
-            WHERE e.status = ? 
-              AND e.payroll_no = ?
-              AND p.payroll_status = 'Active'
+            SELECT COUNT(*) as total
+            FROM ect_clean_list
+            WHERE status = ?
+              AND payroll_no = ?
         ");
         $stmt->bind_param("ss", $status, $payroll_no);
     }
     $stmt->execute();
     $result = $stmt->get_result()->fetch_assoc();
-    return $result['total'];
+    return $result['total'] ?? 0;
 }
 
 $toBeServed  = getCount($conn, $payroll_no);
@@ -69,6 +78,10 @@ $disqualfied = getCount($conn, $payroll_no, 'Disqualified');
     <link href="assets/css/animate.min.css" rel="stylesheet" />
     <link href="assets/css/light-bootstrap-dashboard.css?v=1.4.0" rel="stylesheet" />
     <link href='css/googleapis.css' rel='stylesheet' type='text/css'>
+    <!-- Poppins (needs internet; falls back to sans-serif if offline) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link href="assets/css/pe-icon-7-stroke.css" rel="stylesheet" />
     <script src="js/jquery-3.6.0.min.js"></script>
     <script src="js/bootstrap.bundle.min.js"></script>
@@ -76,11 +89,28 @@ $disqualfied = getCount($conn, $payroll_no, 'Disqualified');
     <script src="js/chart.js"></script>
 
     <style>
+        :root {
+            --ect-font-sans: 'Poppins', sans-serif;
+        }
+
         body {
-            font-family: Arial, sans-serif;
+            font-family: var(--ect-font-sans);
             background: #f4f6f8;
             margin: 0;
             padding: 20px;
+        }
+
+        /* Force Poppins over light-bootstrap-dashboard.css (Roboto).
+           Icon elements (<i> with pe-7s-* / fa classes) are intentionally NOT listed,
+           so their icon fonts keep working. */
+        html, body,
+        h1, h2, h3, h4, h5, h6,
+        p, a, b, strong, small, label, li, td, th, div,
+        span:not([class*="glyphicon"]),
+        input, button, select, textarea, option,
+        .btn, .form-control, .navbar-brand, .modal-title, .modal-content, .table,
+        .sidebar .nav li a, .sidebar .nav li a p, .main-panel .navbar .nav > li > a {
+            font-family: var(--ect-font-sans) !important;
         }
 
         h1 {
@@ -416,7 +446,7 @@ $disqualfied = getCount($conn, $payroll_no, 'Disqualified');
             </nav>
 
             <div class="content" style="width:100%;">
-                <input hidden id="payrollNo" value="<?php echo $payroll_no; ?>" />
+                <input hidden id="payrollNo" value="<?php echo htmlspecialchars((string)$payroll_no); ?>" />
 
                 <div class="row">
                     <div class="form-inline">
@@ -430,15 +460,18 @@ $disqualfied = getCount($conn, $payroll_no, 'Disqualified');
                     <div class="row">
                         <div class="col-md-3" style="float: left">
                             <select class="form-control" id="payroll_no_tl" name="payroll_no_tl">
-                                <option disabled selected>Select Payroll No.</option>
+                                <option disabled <?php echo $payroll_no ? '' : 'selected'; ?>>Select Payroll No.</option>
                                 <?php
-                                $stmt3 = $conn->prepare("SELECT payroll_no FROM tbl_payroll_list WHERE team_leader = ?");
+                                $stmt3 = $conn->prepare("SELECT payroll_no, payroll_status FROM tbl_payroll_list WHERE team_leader = ? ORDER BY payroll_no DESC");
                                 $stmt3->bind_param("s", $emm);
                                 $stmt3->execute();
                                 $result3 = $stmt3->get_result();
-                                while ($row3 = $result3->fetch_assoc()) { ?>
-                                    <option value="<?php echo $row3['payroll_no']; ?>">
-                                        <?php echo $row3['payroll_no']; ?>
+                                while ($row3 = $result3->fetch_assoc()) {
+                                    $isCurrent = ((string)$row3['payroll_no'] === (string)$payroll_no);
+                                    $isOpen = in_array(strtolower((string)$row3['payroll_status']), ['active', 'open']);
+                                ?>
+                                    <option value="<?php echo htmlspecialchars((string)$row3['payroll_no']); ?>" <?php echo $isCurrent ? 'selected' : ''; ?>>
+                                        <?php echo htmlspecialchars((string)$row3['payroll_no']) . ($isOpen ? ' (Active)' : ''); ?>
                                     </option>
                                 <?php } ?>
                             </select>

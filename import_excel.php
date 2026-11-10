@@ -85,7 +85,7 @@ if (isset($_POST['submit'])) {
 
             $insertSql = "INSERT INTO ect_clean_list
                 (control_number, first_name, last_name, middle_name, extension_name,
-                 birth_day, birth_month, birth_year, sex, gcash, pcn, barangay,
+                 birth_day, birth_month, birth_year, bene_sex, gcash, pcn, barangay,
                  city_municipality, province, team_leader, payroll_date, sdo_id,
                  payroll_no, date_processed, amount)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";

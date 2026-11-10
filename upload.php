@@ -8,23 +8,57 @@ ob_start();
 
 include "dbconnect.php";
 
-// Normalize a header cell for comparison: trim, collapse inner whitespace, uppercase.
+// Normalize a header cell: strip BOM, trim, collapse inner whitespace, uppercase.
 function normalizeHeader($value)
 {
-    $value = trim((string)$value);
+    $value = preg_replace('/^\xEF\xBB\xBF/', '', (string)$value);
+    $value = trim($value);
     $value = preg_replace('/\s+/', ' ', $value);
     return strtoupper($value);
 }
 
-// Fix mixed/garbled encoding on name & location fields without relying on
-// the deprecated "auto" detection mode (removed in PHP 8.3+).
+// Fix mixed/garbled encoding on name & location fields.
 function fixEncoding($value)
 {
-    $value = str_replace(['Ã', 'Ã±'], 'Ñ', (string)$value);
+    $value = str_replace(['Ã±', 'Ã'], 'Ñ', (string)$value);
     if (!mb_check_encoding($value, 'UTF-8')) {
         $value = mb_convert_encoding($value, 'UTF-8', 'ISO-8859-1');
     }
     return $value;
+}
+
+// Parse the "date last served" cell into Y-m-d, or NULL when it cannot be read.
+function parseServedDate($raw)
+{
+    $raw = trim((string)$raw);
+    if ($raw === '') {
+        return null;
+    }
+
+    // Day-first formats come first because your source data is d/m/Y.
+    $dateFormats = [
+        "d/m/Y",
+        "d-m-Y",
+        "Y-m-d",
+        "d-M-y",
+        "d/m/Y H:i:s",
+        "d/m/Y h:i:s A",
+        "F j, Y",
+    ];
+
+    foreach ($dateFormats as $format) {
+        $date = DateTime::createFromFormat('!' . $format, $raw);
+        $errors = DateTime::getLastErrors();
+
+        // Reject overflow like month 21 (it only raises a warning, not an error)
+        $clean = !$errors || ($errors['warning_count'] === 0 && $errors['error_count'] === 0);
+
+        if ($date && $clean) {
+            return $date->format("Y-m-d");
+        }
+    }
+
+    return null; // unreadable, so store NULL instead of a wrong date
 }
 
 // Clears any buffered stray output, then emits the exact response string
@@ -65,10 +99,9 @@ if (isset($_FILES['csvFile']) && $_FILES['csvFile']['error'] == 0) {
         respond("Error opening file.");
     }
 
-    // The exact headers expected, in the exact order they must appear.
-    // This is what actually traps "missing columns" / "columns in wrong order",
-    // which a simple column-count check cannot catch.
-    $EXPECTED_HEADERS = [
+    // Headers that must be present. Their ORDER no longer matters and extra
+    // columns (e.g. AMOUNT) are ignored; every column is read by name.
+    $REQUIRED_HEADERS = [
         "CONTROL NUMBER",
         "LAST NAME",
         "FIRST NAME",
@@ -89,7 +122,6 @@ if (isset($_FILES['csvFile']) && $_FILES['csvFile']['error'] == 0) {
         "SDO INCHARGE",
         "OTHER REMARKS",
     ];
-    $EXPECTED_COLUMN_COUNT = count($EXPECTED_HEADERS); // 19
 
     $header = fgetcsv($handle);
 
@@ -100,19 +132,16 @@ if (isset($_FILES['csvFile']) && $_FILES['csvFile']['error'] == 0) {
         respond("invalid_format");
     }
 
-    // Must have exactly the expected number of columns.
-    if (count($header) !== $EXPECTED_COLUMN_COUNT) {
-        fclose($handle);
-        $stmt->close();
-        $conn->close();
-        respond("invalid_format");
+    // Map header name => column position.
+    $colIndex = [];
+    foreach (array_map('normalizeHeader', $header) as $pos => $name) {
+        if ($name !== '' && !isset($colIndex[$name])) {
+            $colIndex[$name] = $pos;
+        }
     }
 
-    // Must match the expected header names, in the expected order.
-    // Catches: missing columns, extra columns, and columns in the wrong order.
-    $normalizedHeader = array_map('normalizeHeader', $header);
-    foreach ($EXPECTED_HEADERS as $index => $expected) {
-        if (!isset($normalizedHeader[$index]) || $normalizedHeader[$index] !== $expected) {
+    foreach ($REQUIRED_HEADERS as $required) {
+        if (!isset($colIndex[$required])) {
             fclose($handle);
             $stmt->close();
             $conn->close();
@@ -120,17 +149,18 @@ if (isset($_FILES['csvFile']) && $_FILES['csvFile']['error'] == 0) {
         }
     }
 
+    $headerCount = count($header);
     $rows = [];
     $formatValid = true;
 
-    while (($data = fgetcsv($handle, 1000, ",")) !== FALSE) {
+    while (($data = fgetcsv($handle, 0, ",")) !== FALSE) {
         // Skip fully blank trailing lines
         if (count($data) === 1 && trim((string)$data[0]) === '') {
             continue;
         }
 
-        // Every data row must line up exactly with the validated header structure.
-        if (count($data) !== $EXPECTED_COLUMN_COUNT) {
+        // Every data row must line up with the header row.
+        if (count($data) !== $headerCount) {
             $formatValid = false;
             break;
         }
@@ -154,93 +184,54 @@ if (isset($_FILES['csvFile']) && $_FILES['csvFile']['error'] == 0) {
     $conn->begin_transaction();
 
     try {
+        $sql = "INSERT INTO ect_served_database
+                    (control_number, last_name, first_name, middle_name, extension_name,
+                     birth_day, birth_month, birth_year, sex, gcash, pcn,
+                     province, city_municipality,
+                     date_last_served, last_served_location,
+                     program, partners, sdo, incharge, other, remarks)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL)";
+        $ins = $conn->prepare($sql);
+
         foreach ($rows as $data) {
+            $get = function ($name) use ($data, $colIndex) {
+                return trim((string)($data[$colIndex[$name]] ?? ''));
+            };
 
-            $col0  = $conn->real_escape_string($data[0]  ?? ''); // control_number
-            $col1  = $conn->real_escape_string($data[1]  ?? ''); // last_name
-            $col2  = $conn->real_escape_string($data[2]  ?? ''); // first_name
-            $col3  = $conn->real_escape_string($data[3]  ?? ''); // middle_name
-            $col4  = $conn->real_escape_string($data[4]  ?? ''); // extension_name
-            $col5  = $conn->real_escape_string($data[5]  ?? ''); // birth_day
-            $col6  = $conn->real_escape_string($data[6]  ?? ''); // birth_month
-            $col7  = $conn->real_escape_string($data[7]  ?? ''); // birth_year
-            $col8  = isset($data[8])  ? $conn->real_escape_string(trim($data[8]))  : NULL; // sex
-            $col9  = isset($data[9])  ? $conn->real_escape_string(trim($data[9]))  : NULL; // gcash
-            $col10 = isset($data[10]) ? $conn->real_escape_string(trim($data[10])) : NULL; // pcn
-            $col11 = $conn->real_escape_string($data[11] ?? ''); // province
-            $col12 = $conn->real_escape_string($data[12] ?? ''); // city_municipality
+            $controlNo  = $get("CONTROL NUMBER");
+            $lastName   = fixEncoding($get("LAST NAME"));
+            $firstName  = fixEncoding($get("FIRST NAME"));
+            $midName    = fixEncoding($get("MIDDLE NAME"));
+            $extName    = $get("EXTENSION NAME");
+            $birthDay   = $get("BIRTH DAY");
+            $birthMonth = $get("BIRTH MONTH");
+            $birthYear  = $get("BIRTH YEAR");
+            $sex        = $get("SEX");
+            $gcash      = $get("GCASH");
+            $pcn        = $get("PCN");
+            $province   = $get("PROVINCE");
+            $city       = $get("CITY/MUNICIPALITY");
+            $dateServed = parseServedDate($get("DATE LAST SERVED"));
+            $location   = fixEncoding($get("LAST SERVED LOCATION"));
+            $program    = $get("PROGRAM");
+            $partners   = $get("PARTNERS");
+            $sdo        = $get("SDO INCHARGE");   // stored in `sdo`
+            $other      = $get("OTHER REMARKS");  // stored in `other`
 
-            $col13raw = !empty($data[13]) ? trim($data[13]) : NULL; // date_last_served
-            $col13 = NULL;
-            if (!empty($col13raw)) {
-                $dateFormats = [
-                    "m-d-Y",
-                    "m/d/Y",
-                    "m/d/Y h:i:s A",
-                    "m/d/Y H:i:s",
-                    "m/d/Y g:i",
-                    "Y-m-d",
-                    "d-M-y",
-                    "d-m-Y",
-                    "d/m/Y",
-                    "F j, Y"
-                ];
-                $date = null;
-                foreach ($dateFormats as $format) {
-                    $date = DateTime::createFromFormat($format, $col13raw);
-                    if ($date) break;
-                    $date = null;
-                }
-                if (!$date) {
-                    $timestamp = strtotime($col13raw);
-                    if ($timestamp !== false) {
-                        $date = new DateTime();
-                        $date->setTimestamp($timestamp);
-                    }
-                }
-                $col13 = $date ? $date->format("Y-m-d") : NULL;
-            }
+            $ins->bind_param(
+                "sssssssssssssssssss",
+                $controlNo, $lastName, $firstName, $midName, $extName,
+                $birthDay, $birthMonth, $birthYear, $sex, $gcash, $pcn,
+                $province, $city,
+                $dateServed, $location,
+                $program, $partners, $sdo, $other
+            );
 
-            $col14 = $conn->real_escape_string($data[14] ?? ''); // last_served_location
-            $col15 = isset($data[15]) ? $conn->real_escape_string(trim($data[15])) : NULL; // program
-            $col16 = isset($data[16]) ? $conn->real_escape_string(trim($data[16])) : NULL; // partners
-
-            // Combined single-value columns per source file (SDO INCHARGE / OTHER REMARKS)
-            $col17 = isset($data[17]) ? $conn->real_escape_string(trim($data[17])) : NULL; // sdo (= "SDO INCHARGE" combined value)
-            $col18 = isset($data[18]) ? $conn->real_escape_string(trim($data[18])) : NULL; // other (= "OTHER REMARKS" combined value)
-
-            // Fix encoding for name fields and location (no more deprecated "auto" mode)
-            $lastName  = fixEncoding($col1);
-            $firstName = fixEncoding($col2);
-            $midName   = fixEncoding($col3);
-            $loc       = fixEncoding($col14);
-
-            $sql = "INSERT INTO ect_served_database
-                        (control_number, last_name, first_name, middle_name, extension_name,
-                         birth_day, birth_month, birth_year, sex, gcash, pcn,
-                         province, city_municipality,
-                         date_last_served, last_served_location,
-                         program, partners, sdo, incharge, other, remarks)
-                    VALUES
-                        ('$col0', '$lastName', '$firstName', '$midName', '$col4',
-                         '$col5', '$col6', '$col7',
-                         " . ($col8  !== NULL ? "'$col8'"  : "NULL") . ",
-                         " . ($col9  !== NULL ? "'$col9'"  : "NULL") . ",
-                         " . ($col10 !== NULL ? "'$col10'" : "NULL") . ",
-                         '$col11', '$col12',
-                         " . ($col13 !== NULL ? "'$col13'" : "NULL") . ",
-                         '$loc',
-                         " . ($col15 !== NULL ? "'$col15'" : "NULL") . ",
-                         " . ($col16 !== NULL ? "'$col16'" : "NULL") . ",
-                         " . ($col17 !== NULL ? "'$col17'" : "NULL") . ",
-                         NULL,
-                         " . ($col18 !== NULL ? "'$col18'" : "NULL") . ",
-                         NULL)";
-
-            if (!$conn->query($sql)) {
-                throw new Exception($conn->error);
+            if (!$ins->execute()) {
+                throw new Exception($ins->error);
             }
         }
+        $ins->close();
 
         // Log the uploaded file
         $logQuery = "INSERT INTO tbl_import_log (file_name, import_date) VALUES (?, NOW())";
@@ -253,7 +244,8 @@ if (isset($_FILES['csvFile']) && $_FILES['csvFile']['error'] == 0) {
         $stmt->close();
         $conn->close();
         respond("success");
-    } catch (Exception $e) {
+    } catch (Throwable $e) {
+        error_log("upload.php import failed: " . $e->getMessage());
         $conn->rollback();
         $stmt->close();
         $conn->close();

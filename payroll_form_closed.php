@@ -162,8 +162,8 @@ while ($offset < $total_records) {
                 <td colspan="8" style="height: 20px;"></td>
             </tr>
                         <tr>
-                            <td colspan="4" align="center"><b>_________<u>MERLINDA A. PARAGAMAC, RSW MSDA</u>_________</b></td>
-                            <td colspan="4" align="center"><b>_________<u>Dir. RHUELO D. ARADANAS, Ph.D</u>_________</b></td>
+                            <td colspan="4" align="center"><b><u>ATTY. ROBERT KEVIN B. EVANGELISTA</u></b></td>
+                            <td colspan="4" align="center"><b><u>Dir. BENCHIE B. GONZALES, CESE</u></b></td>
                         </tr>
                         <tr>
                             <td colspan="2" align="center"><b>Assistant Regional Director for Operations</b></td>

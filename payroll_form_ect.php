@@ -1,40 +1,95 @@
-<?php 
-    error_reporting(0);
-    ini_set('max_execution_time', 0); 
-    $emm=$_SESSION['userid'];
-    $date_val = date("Y-m-d H:i:s");
-    $payroll_no = $_GET['payroll_no'];
-    $page_no = $_GET['page_no'];
-    $isLastPage = $_GET['isLastPage'];
-    $benePerPage = 10;
-    
-    $search_service = "SELECT * FROM tbl_payroll_list as a 
-                        INNER JOIN lib_fund_source as b on fund_source=b.id
-                        WHERE payroll_no='$payroll_no'";
-    $result = mysqli_query($conn, $search_service);
-            
-    if ($row = mysqli_fetch_assoc($result)) {
-        $project_title = strtoupper($row["project_title"]);  
-        $program       = strtoupper($row["program"]); 
-        $fund_source   = strtoupper($row["fs_name"]); 
-        $province      = strtoupper($row["province"]); 
-        $team_leader   = $row["team_leader"]; 
-    }
+<?php
+error_reporting(0);
+ini_set('max_execution_time', 0);
 
-    if ($page_no > 0) {
-        $pagectr = (($page_no - 1) * 10) + 1;
-    } else {
-        $pagectr = 1;
-    }
-    $ctr = $pagectr;
-    $grandtotal = 0;
+// These come from payroll_form.php (it includes this file).
+// $all = true  -> 2nd tranche: print the whole payroll, 10 per sheet
+// $all = false -> normal: print only the selected page
+$all        = $all ?? false;
+$page_no    = (int)($page_no ?? 1);
+$isLastPage = (int)($isLastPage ?? 0);
 
-    $sql_bene = "SELECT * FROM ect_clean_list 
-                 WHERE payroll_no = '$payroll_no' 
-                 AND payroll_id IS NOT NULL
-                 ORDER BY payroll_id ASC 
-                 LIMIT " . (($page_no - 1) * $benePerPage) . ", $benePerPage";
-    $result_bene = mysqli_query($conn, $sql_bene);
+$emm         = $_SESSION['userid'] ?? '';
+$date_val    = date("Y-m-d H:i:s");
+$payroll_no  = (int)$payroll_no;
+$benePerPage = 10;
+
+// Payroll header details
+$stmt = $conn->prepare(
+    "SELECT * FROM tbl_payroll_list AS a
+     INNER JOIN lib_fund_source AS b ON a.fund_source = b.id
+     WHERE a.payroll_no = ?"
+);
+$stmt->bind_param('i', $payroll_no);
+$stmt->execute();
+if ($row = $stmt->get_result()->fetch_assoc()) {
+    $project_title = strtoupper($row["project_title"]);
+    $program       = strtoupper($row["program"]);
+    $fund_source   = strtoupper($row["fs_name"]);
+    $province      = strtoupper($row["province"]);
+    $team_leader   = $row["team_leader"];
+}
+
+// Beneficiaries: whole payroll (2nd tranche) or one page (1st tranche)
+if ($all) {
+    $stmt = $conn->prepare(
+        "SELECT * FROM ect_clean_list
+         WHERE payroll_no = ? AND payroll_id IS NOT NULL
+         ORDER BY payroll_id ASC"
+    );
+    $stmt->bind_param('i', $payroll_no);
+    $startPage = 1;
+} else {
+    $offset = max(0, ($page_no - 1) * $benePerPage);
+    $stmt = $conn->prepare(
+        "SELECT * FROM ect_clean_list
+         WHERE payroll_no = ? AND payroll_id IS NOT NULL
+         ORDER BY payroll_id ASC
+         LIMIT ?, ?"
+    );
+    $stmt->bind_param('iii', $payroll_no, $offset, $benePerPage);
+    $startPage = $page_no;
+}
+$stmt->execute();
+$res = $stmt->get_result();
+
+$beneRows = [];
+while ($r = $res->fetch_assoc()) {
+    $beneRows[] = $r;
+}
+
+// Split into sheets of 10 (a single sheet in normal mode)
+$pages     = array_chunk($beneRows, $benePerPage);
+$pageCount = count($pages);
+
+// Mark rows as printed (only those not yet recorded)
+$markStmt = $conn->prepare(
+    "UPDATE ect_clean_list SET printed_by = ?, date_printed = ?
+     WHERE payroll_id = ? AND payroll_no = ?"
+);
+foreach ($beneRows as $b) {
+    if (empty($b['date_printed']) || empty($b['printed_by'])) {
+        $pid = $b['payroll_id'];
+        $markStmt->bind_param('ssii', $emm, $date_val, $pid, $payroll_no);
+        $markStmt->execute();
+    }
+}
+
+// Grand total (shown on the last sheet only)
+$grandtotal = 0;
+if ($all || $isLastPage == 1) {
+    $stmt = $conn->prepare(
+        "SELECT COALESCE(SUM(amount), 0) AS total FROM ect_clean_list
+         WHERE payroll_no = ? AND status IN ('Claimed','Validated')"
+    );
+    $stmt->bind_param('i', $payroll_no);
+    $stmt->execute();
+    $grandtotal = (float)$stmt->get_result()->fetch_assoc()['total'];
+}
+
+function h($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
+
+$allClaimed = [];   // per sheet: ids of "already claimed" rows (for the watermark)
 ?>
 <html>
 <head>
@@ -45,32 +100,49 @@
         .table01 { border-collapse: collapse; border: 1px solid black; font-size: 14px; }
         .td01, .th01 { font-size: 100%; border: 1px solid black; padding-top: 10px; padding-bottom: 10px; }
         .th01 { font-weight: bold; }
+        .print-page + .print-page { page-break-before: always; }
+        .claimed-overlay {
+            display: none;
+            position: absolute;
+            pointer-events: none;
+            z-index: 100;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+        .claimed-overlay span {
+            font-size: 60px;
+            font-weight: bold;
+            color: rgba(255,0,0,0.35);
+            transform: rotate(-30deg);
+            white-space: nowrap;
+            display: block;
+        }
         @media print {
             .page-break { display: block; page-break-before: always; }
             .no-print { visibility: hidden; }
-            .claimed-watermark {
-                position: absolute;
-                top: 50%;
-                left: 50%;
-                transform: translate(-50%, -50%) rotate(-30deg);
-                font-size: 14px;
-                font-weight: bold;
-                color: rgba(255, 0, 0, 0.5);
-                white-space: nowrap;
-                pointer-events: none;
-                z-index: 10;
-            }
         }
     </style>
 </head>
 <body oncontextmenu="return false">
 <div id="printableArea">
-    <div style="page-break-before: always">
+
+<?php
+$ctr = ($startPage - 1) * $benePerPage + 1;   // running number across sheets
+
+foreach ($pages as $pIndex => $pageRows):
+    $pageLabel   = $startPage + $pIndex;
+    $isLastSheet = ($pIndex === $pageCount - 1);
+    $showFinal   = $all ? $isLastSheet : ($isLastPage == 1);
+    $subtotal    = 0;
+    $claimedIds  = [];
+?>
+    <div class="print-page">
         <table width="100%">
             <tr>
                 <th width="25%">&emsp;</th>
                 <th width="50%" align="center"><label>Republic of the Philippines</label></th>
-                <th width="25%" align="right"><label>Page <?php echo $page_no; ?></label></th>
+                <th width="25%" align="right"><label>Page <?php echo $pageLabel; ?></label></th>
             </tr>
             <tr>
                 <th width="25%">&emsp;</th>
@@ -89,7 +161,7 @@
             </tr>
         </table>
 
-        <h5>Project Name: <?php echo ucwords(strtolower($project_title)); ?></h5>
+        <h5>Project Name: <?php echo h(ucwords(strtolower($project_title))); ?></h5>
 
         <table class="table01" width="100%">
             <thead>
@@ -105,164 +177,122 @@
                 </tr>
             </thead>
             <tbody>
-                <?php
-$subtotal = 0;
-$claimed_rows = [];
-$row_index = 0;
-$first_claimed_index = null;
-$last_claimed_index = null;
-$rows_html = '';
+<?php
+    foreach ($pageRows as $row_bene):
+        $lname      = str_replace('Ã', 'Ñ', $row_bene['last_name']);
+        $mname      = str_replace('Ã', 'Ñ', $row_bene['middle_name']);
+        $fname      = mb_strtoupper(mb_convert_encoding($row_bene['first_name'], 'UTF-8', 'auto'), 'UTF-8');
+        $ename      = preg_replace('/[^a-zA-Z0-9\s]/', '', $row_bene['extension_name']);
+        $ename      = mb_strtoupper(mb_convert_encoding($ename, 'UTF-8', 'auto'), 'UTF-8');
+        $amount     = $row_bene["amount"];
+        $payroll_id = $row_bene['payroll_id'];
+        $barangay   = strtoupper($row_bene['barangay']);
 
-while ($row_bene = mysqli_fetch_assoc($result_bene)) {
-    $lname      = str_replace('Ã', 'Ñ', $row_bene['last_name']);
-    $mname      = str_replace('Ã', 'Ñ', $row_bene['middle_name']);
-    $fname      = mb_strtoupper(mb_convert_encoding($row_bene['first_name'], 'UTF-8', 'auto'), 'UTF-8');
-    $ename      = preg_replace('/[^a-zA-Z0-9\s]/', '', $row_bene['extension_name']);
-    $ename      = mb_strtoupper(mb_convert_encoding($ename, 'UTF-8', 'auto'), 'UTF-8');
-    $amount     = $row_bene["amount"];
-    $payroll_id = $row_bene['payroll_id'];
-    $barangay   = strtoupper($row_bene['barangay']);
+        $date_printed    = $row_bene['date_printed'];
+        $printed_by      = $row_bene['printed_by'];
+        $already_printed = !$all &&
+                        !empty($date_printed) &&
+                        !empty($printed_by) &&
+                        date('Y-m-d', strtotime($date_printed)) < date('Y-m-d');
 
-    $date_printed    = $row_bene['date_printed'];
-    $printed_by      = $row_bene['printed_by'];
-    $already_printed = !empty($date_printed) &&
-                       !empty($printed_by) &&
-                       date('Y-m-d', strtotime($date_printed)) < date('Y-m-d');
+        // Subtotal only for rows not claimed on an earlier day
+        if (!$already_printed) {
+            $subtotal += $amount;
+        }
 
-    // Subtotal only for today's claimed
-    if (!$already_printed) {
-        $subtotal += $amount;
-    }
-
-    // Only save if not yet recorded
-    if (empty($date_printed) || empty($printed_by)) {
-        $save_special = "UPDATE ect_clean_list SET printed_by='$emm', date_printed='$date_val' 
-                         WHERE payroll_id='$payroll_id' AND payroll_no='$payroll_no'";
-        mysqli_query($conn, $save_special);
-    }
-
-    $row_id = 'bene-row-' . $payroll_id;
-    if ($already_printed) {
-        $claimed_rows[] = $row_id;
-    }
+        $row_id = 'bene-row-' . $payroll_id;
+        if ($already_printed) {
+            $claimedIds[] = $row_id;
+        }
 ?>
-        <tr class="td01 <?php echo $already_printed ? 'claimed-row' : ''; ?>" id="<?php echo $row_id; ?>">
-            <td class="td01" align="center"><?php echo $ctr; ?></td>
-            <td class="td01" align="center"><?php echo $already_printed ? '&emsp;' : strtoupper($lname); ?></td>
-            <td class="td01" align="center"><?php echo $already_printed ? '&emsp;' : strtoupper($fname . ' ' . $ename); ?></td>
-            <td class="td01" align="center"><?php echo $already_printed ? '&emsp;' : strtoupper($mname); ?></td>
-            <td class="td01" align="center"><?php echo $already_printed ? '&emsp;' : $barangay; ?></td>
-            <td class="td01" align="center"><?php echo $already_printed ? '&emsp;' : number_format($amount, 2); ?></td>
-            <td class="td01" align="center">
-                <?php if ($already_printed): ?>
-                    <span style="color:red; font-weight:bold; font-size:12px;">ALREADY CLAIMED</span>
-                <?php else: ?>
-                    &emsp;
-                <?php endif; ?>
-            </td>
-            <td class="td01">&emsp;</td>
-        </tr>
-<?php $ctr++; } ?>
+                <tr class="td01 <?php echo $already_printed ? 'claimed-row' : ''; ?>" id="<?php echo h($row_id); ?>">
+                    <td class="td01" align="center"><?php echo $ctr; ?></td>
+                    <td class="td01" align="center"><?php echo $already_printed ? '&emsp;' : h(strtoupper($lname)); ?></td>
+                    <td class="td01" align="center"><?php echo $already_printed ? '&emsp;' : h(strtoupper($fname . ' ' . $ename)); ?></td>
+                    <td class="td01" align="center"><?php echo $already_printed ? '&emsp;' : h(strtoupper($mname)); ?></td>
+                    <td class="td01" align="center"><?php echo $already_printed ? '&emsp;' : h($barangay); ?></td>
+                    <td class="td01" align="center"><?php echo $already_printed ? '&emsp;' : number_format($amount, 2); ?></td>
+                    <td class="td01" align="center">
+                        <?php if ($already_printed): ?>
+                            <span style="color:red; font-weight:bold; font-size:12px;">ALREADY CLAIMED</span>
+                        <?php else: ?>
+                            &emsp;
+                        <?php endif; ?>
+                    </td>
+                    <td class="td01">&emsp;</td>
+                </tr>
+<?php
+        $ctr++;
+    endforeach;
+    $allClaimed[] = $claimedIds;
+?>
                 <tr>
                     <td colspan="5" align="right"><h3>Subtotal</h3></td>
                     <td align="center"><h3><?php echo number_format($subtotal, 2); ?></h3></td>
                     <td colspan="2">&emsp;</td>
                 </tr>
-                <?php if ($isLastPage == 1) {
-                    $sqlTotal = "SELECT count(no) as beneTotal FROM ect_clean_list WHERE payroll_no='$payroll_no' AND status IN ('Claimed','Validated')";
-                    $resultTotal = mysqli_query($conn, $sqlTotal);
-                    if ($rowTotal = mysqli_fetch_assoc($resultTotal)) {
-                        $beneTotal  = $rowTotal['beneTotal'];
-                        $grandtotal = $beneTotal * $amount;
-                    }
-                ?>
+<?php if ($showFinal): ?>
                 <tr>
                     <td colspan="4" align="right"><h3>Grand Total</h3></td>
                     <td align="center"><h3><?php echo number_format($grandtotal, 2); ?></h3></td>
                     <td colspan="2">&emsp;</td>
                 </tr>
-                <?php } ?>
-                </tbody>
-                </table>
-
-                <!-- ONE BIG WATERMARK OVER ALL CLAIMED ROWS -->
-                <div id="claimed-overlay" style="
-                    display:none;
-                    position:absolute;
-                    pointer-events:none;
-                    z-index:100;
-                    display:flex;
-                    align-items:center;
-                    justify-content:center;
-                    overflow:hidden;
-                ">
-                    <span style="
-                        font-size:60px;
-                        font-weight:bold;
-                        color:rgba(255,0,0,0.35);
-                        transform:rotate(-30deg);
-                        white-space:nowrap;
-                        display:block;
-                    ">ALREADY CLAIMED</span>
-                </div>
-
-                <script>
-                document.addEventListener('DOMContentLoaded', function () {
-                    var claimedIds = <?php echo json_encode($claimed_rows); ?>;
-                    if (claimedIds.length === 0) return;
-
-                    var firstRow = document.getElementById(claimedIds[0]);
-                    var lastRow  = document.getElementById(claimedIds[claimedIds.length - 1]);
-
-                    if (!firstRow || !lastRow) return;
-
-                    var firstRect = firstRow.getBoundingClientRect();
-                    var lastRect  = lastRow.getBoundingClientRect();
-
-                    var top    = firstRect.top + window.scrollY;
-                    var left   = firstRect.left + window.scrollX;
-                    var width  = firstRect.width;
-                    var height = (lastRect.bottom + window.scrollY) - top;
-
-                    var overlay = document.getElementById('claimed-overlay');
-                    overlay.style.top    = top + 'px';
-                    overlay.style.left   = left + 'px';
-                    overlay.style.width  = width + 'px';
-                    overlay.style.height = height + 'px';
-                    overlay.style.display = 'flex';
-                });
-                </script>
-    </div>
-
-    <br><br>
-
-    <?php if ($isLastPage == 1) : ?>
-    <div class="table-blue-footer">
-        <table width="100%">
-            <tbody>
-                <tr>
-                    <td colspan="2" align="center"><label>Recommending Approval:</label></td>
-                    <td colspan="4" align="center"><label>Approved By:</label></td>
-                </tr>
-                <tr>
-                <td colspan="8" style="height: 20px;"></td>
-                </tr>
-                <tr>
-                    <td colspan="4" align="center"><b>_________<u>MERLINDA A. PARAGAMAC, RSW MSDA</u>_________</b></td>
-                    <td colspan="4" align="center"><b>_________<u>Dir. RHUELO D. ARADANAS, Ph.D</u>_________</b></td>
-                </tr>
-                <tr>
-                    <td colspan="2" align="center"><b>Assistant Regional Director for Operations</b></td>
-                    <td colspan="4" align="center"><b>Regional Director</b></td>
-                </tr>
+<?php endif; ?>
             </tbody>
         </table>
+
+        <!-- Watermark over this sheet's already-claimed rows -->
+        <div id="claimed-overlay-<?php echo $pIndex; ?>" class="claimed-overlay"><span>ALREADY CLAIMED</span></div>
+
+<?php if ($showFinal): ?>
+        <br><br>
+        <div class="table-blue-footer">
+            <table width="100%">
+                <tbody>
+                    <tr>
+                        <td colspan="2" align="center"><label>Recommending Approval:</label></td>
+                        <td colspan="4" align="center"><label>Approved By:</label></td>
+                    </tr>
+                    <tr>
+                        <td colspan="8" style="height: 30px;"></td>
+                    </tr>
+                    <tr>
+                        <td colspan="3" align="center"><b><u>ATTY. ROBERT KEVIN B. EVANGELISTA</u></b></td>
+                        <td colspan="3" align="center"><b><u>Dir. BENCHIE B. GONZALES, CESE</u></b></td>
+                    </tr>
+                    <tr>
+                        <td colspan="2" align="center"><b>Assistant Regional Director for Operations</b></td>
+                        <td colspan="4" align="center"><b>Regional Director</b></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+<?php endif; ?>
     </div>
-    <?php endif; ?>
+<?php endforeach; ?>
+
+<?php if ($pageCount === 0): ?>
+    <p>No beneficiaries found for this payroll.</p>
+<?php endif; ?>
 
 </div>
+
 <center>
     <button class="no-print" onClick="window.print()">Print Payroll</button>
 </center>
-</body>
-</html>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var sheets = <?php echo json_encode($allClaimed); ?>;
+
+    sheets.forEach(function (claimedIds, i) {
+        if (!claimedIds.length) return;
+
+        var firstRow = document.getElementById(claimedIds[0]);
+        var lastRow  = document.getElementById(claimedIds[claimedIds.length - 1]);
+        var overlay  = document.getElementById('claimed-overlay-' + i);
+        if (!firstRow || !lastRow || !overlay) return;
+
+        var firstRect = firstRow.getBoundingClientRect();
+        var lastRect  = lastRow.getBoundingClientRect();
+        var top       = firstRect.top + window.scrollY;

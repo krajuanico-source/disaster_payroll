@@ -47,6 +47,10 @@ $result1 = $conn->query($sql1);
 	<link href="assets/css/animate.min.css" rel="stylesheet"/>
 	<link href="assets/css/light-bootstrap-dashboard.css?v=1.4.0" rel="stylesheet"/>
 	<link href='css/googleapis.css' rel='stylesheet' type='text/css'>
+	<!-- Poppins (needs internet; falls back to sans-serif if offline) -->
+	<link rel="preconnect" href="https://fonts.googleapis.com">
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+	<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
 	<link href="assets/css/pe-icon-7-stroke.css" rel="stylesheet" />
 	<link rel="stylesheet" type="text/css" href="css/dataTables.min.css">
 
@@ -60,12 +64,31 @@ $result1 = $conn->query($sql1);
 
 	<script src="js/jquery.js"></script>
 	<style>
+		:root {
+			--ect-font-sans: 'Poppins', sans-serif;
+		}
+
 		body {
-		    font-family: Arial, sans-serif;
+		    font-family: var(--ect-font-sans);
             background: #f4f6f8;
             margin: 0;
             padding: 20px;
 		}
+
+		/* Force Poppins over light-bootstrap-dashboard.css (Roboto), styless.css, DataTables
+		   and the inline "Arial Narrow" labels. Icon elements (<i> with pe-7s-* / fa classes)
+		   are intentionally NOT listed, so their icon fonts keep working. */
+		html, body,
+		h1, h2, h3, h4, h5, h6,
+		p, a, b, strong, small, label, li, td, th, div,
+		span:not([class*="glyphicon"]),
+		input, button, select, textarea, option,
+		.btn, .form-control, .navbar-brand, .modal-title, .modal-content, .table,
+		.dataTables_wrapper, table.dataTable,
+		.sidebar .nav li a, .sidebar .nav li a p, .main-panel .navbar .nav > li > a {
+			font-family: var(--ect-font-sans) !important;
+		}
+
 		.modal {
 		  z-index: 1060; /* increase the z-index to be higher than the page's content */
 		}

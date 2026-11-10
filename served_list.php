@@ -40,20 +40,44 @@ $canDelete = ($user_type === 'Team Leader');
 <link href="assets/css/light-bootstrap-dashboard.css?v=1.4.0" rel="stylesheet"/>
 <link href="assets/css/pe-icon-7-stroke.css" rel="stylesheet" />
 <link href="css/dataTables.min.css" rel="stylesheet" />
+<!-- Poppins (needs internet; falls back to sans-serif if offline) -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
 
 
-<script src="js/jquery-3.6.0.min.js"></script>
-<script src="js/bootstrap.bundle.min.js"></script>
+<script src="assets/js/jquery.3.2.1.min.js"></script>
+<script src="assets/js/bootstrap.min.js"></script>
 <script src="js/jquery.dataTables.min.js"></script>
 <script src="assets/js/light-bootstrap-dashboard.js"></script>
 
+
 <style>
+        :root {
+            --ect-font-sans: 'Poppins', sans-serif;
+        }
+
         body {
-            font-family: Arial, sans-serif;
+            font-family: var(--ect-font-sans);
             background: #f4f6f8;
             margin: 0;
             padding: 20px;
         }
+
+        /* Force Poppins over light-bootstrap-dashboard.css (Roboto), styless.css and
+           DataTables. Icon elements (<i> with pe-7s-* / fa classes) are intentionally
+           NOT listed, so their icon fonts keep working. */
+        html, body,
+        h1, h2, h3, h4, h5, h6,
+        p, a, b, strong, small, label, li, td, th, div,
+        span:not([class*="glyphicon"]),
+        input, button, select, textarea, option,
+        .btn, .form-control, .navbar-brand, .modal-title, .modal-content, .table,
+        .dataTables_wrapper, table.dataTable,
+        .sidebar .nav li a, .sidebar .nav li a p, .main-panel .navbar .nav > li > a {
+            font-family: var(--ect-font-sans) !important;
+        }
+
         .table{
             background-color: #fff;
         }
@@ -173,7 +197,7 @@ $canDelete = ($user_type === 'Team Leader');
                             <th>Province</th>
                             <th>Municipality</th>
                             <th>Last Served Location</th>
-                            <th>Date last Served</th>
+                            <th>Date last Served<br><small style="font-weight:normal; text-transform:none;">(YYYY-MM-DD)</small></th>
                             <?php if ($canDelete) { ?>
                             <th><input type="checkbox" id="selectAllServed" title="Select all on this page"></th>
                             <?php } ?>
@@ -307,7 +331,7 @@ $(document).ready(function() {
         $modalMessage.text(message);
         $modalPassword.val('');
         $modalError.hide().text('');
-        $modal.modal('show');
+        $modal.appendTo('body').modal('show');
         setTimeout(() => $modalPassword.trigger('focus'), 300);
     }
 

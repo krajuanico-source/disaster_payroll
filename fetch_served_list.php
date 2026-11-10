@@ -95,12 +95,12 @@ try {
     while ($row = $result->fetch_assoc()) {
         $rowData = [
             $ctr++,
-            strtoupper($row['fullname']),
-            $row['dob'],
-            htmlspecialchars($row['province']),
-            htmlspecialchars($row['city_municipality']),
-            htmlspecialchars($row['last_served_location']),
-            $row['date_last_served']
+            strtoupper($row['fullname'] ?? ''),
+            $row['dob'] ?? '',
+            htmlspecialchars($row['province'] ?? ''),
+            htmlspecialchars($row['city_municipality'] ?? ''),
+            htmlspecialchars($row['last_served_location'] ?? ''),
+            htmlspecialchars($row['date_last_served'] ?? '')
         ];
 
         if ($canDelete) {

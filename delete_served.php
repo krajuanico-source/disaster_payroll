@@ -47,24 +47,36 @@ function verifyDeletePassword(mysqli $conn, string $empid, string $password): ar
         return ["ok" => false, "message" => "Too many incorrect attempts. Try again in $waitSeconds seconds.", "http_code" => 429];
     }
 
-    $pwStmt = $conn->prepare("SELECT password FROM lib_users WHERE empid = ?");
+    $pwStmt = $conn->prepare("SELECT emppassword FROM lib_users WHERE empid = ?");
     $pwStmt->bind_param("s", $empid);
     $pwStmt->execute();
     $pwRow = $pwStmt->get_result()->fetch_assoc();
     $pwStmt->close();
 
-    $storedHash = $pwRow['password'] ?? '';
+    $stored = (string)($pwRow['emppassword'] ?? '');
 
-    if ($storedHash === '' || !password_verify($password, $storedHash)) {
+    $passwordOk = false;
+    if ($stored !== '') {
+        if (str_starts_with($stored, '$2y$') || str_starts_with($stored, '$argon')) {
+            $passwordOk = password_verify($password, $stored);          // password_hash()
+        } elseif (strlen($stored) === 32 && ctype_xdigit($stored)) {
+            $passwordOk = hash_equals(strtolower($stored), md5($password)); // MD5
+        } elseif (strlen($stored) === 40 && ctype_xdigit($stored)) {
+            $passwordOk = hash_equals(strtolower($stored), sha1($password)); // SHA1
+        } else {
+            $passwordOk = hash_equals($stored, $password);              // plain text
+        }
+    }
+
+    if (!$passwordOk) {
         $_SESSION['delete_attempts']++;
         if ($_SESSION['delete_attempts'] >= 5) {
-            $_SESSION['delete_locked_until'] = time() + 60; // 60s lockout
+            $_SESSION['delete_locked_until'] = time() + 60;
             $_SESSION['delete_attempts'] = 0;
         }
         return ["ok" => false, "message" => "Incorrect password. No records were deleted.", "http_code" => 403];
     }
 
-    // Password confirmed — reset throttle counters
     $_SESSION['delete_attempts'] = 0;
     $_SESSION['delete_locked_until'] = 0;
 

@@ -1,64 +1,111 @@
+/* Poppins - must stay at the very top of the file */
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap');
+
+/***** Design tokens (prefixed with --ect- to avoid clashing with Bootstrap/plugins) *****/
+
+:root {
+	/* Typography */
+	--ect-font-sans: 'Poppins', sans-serif;
+
+	/* Base / dark theme (used by the app pages) */
+	--ect-bg-dark: #333;
+	--ect-bg-dark-translucent: rgba(51, 51, 51, 0.7);
+	--ect-text-light: #fff;
+	--ect-text-muted: #aaa;
+	--ect-accent: #a93a52;
+
+	/* Light theme (used by the login page) */
+	--ect-page-bg: #f1f5f9;
+	--ect-card-bg: #ffffff;
+	--ect-ink: #111827;
+	--ect-label: #1f2937;
+	--ect-field-bg: #e8effc;
+	--ect-field-border: #c9d6ee;
+	--ect-placeholder: #8b97b1;
+	--ect-focus: #5b5bd6;
+
+	/* Brand */
+	--ect-primary: #2e2e8f;
+	--ect-primary-hover: #25257a;
+
+	/* Buttons */
+	--ect-btn-blue: #1d4bb2;
+	--ect-btn-warning: #F59E0B;
+	--ect-btn-caution: #EAB308;
+	--ect-btn-danger: #DC2626;
+	--ect-btn-secondary: #6B7280;
+
+	/* Shape */
+	--ect-radius-card: 32px;
+	--ect-radius-field: 8px;
+	--ect-radius-btn: 5px;
+}
 
 body {
-	background: #333;
-    font-family: 'Raleway', sans-serif;
-    font-size: 14px;
-    font-weight: 400;
-    color: #fff;
-    line-height: 24px;
+	background: var(--ect-bg-dark);
+	font-family: var(--ect-font-sans);
+	font-size: 14px;
+	font-weight: 400;
+	color: var(--ect-text-light);
+	line-height: 24px;
+}
+
+/* Form controls don't inherit the page font by default */
+input, button, select, textarea {
+	font-family: inherit;
 }
 
 strong { font-weight: 700; }
 
 a, a:hover, a:focus {
-	color: #a93a52;
+	color: var(--ect-accent);
 	text-decoration: none;
-    -o-transition: all .3s; -moz-transition: all .3s; -webkit-transition: all .3s; -ms-transition: all .3s; transition: all .3s;
+	-o-transition: all .3s; -moz-transition: all .3s; -webkit-transition: all .3s; -ms-transition: all .3s; transition: all .3s;
 }
 
 h1, h2 {
 	margin-top: 10px;
 	font-size: 36px;
-    font-weight: 700;
-    color: #fff;
-    line-height: 44px;
+	font-weight: 700;
+	color: var(--ect-text-light);
+	line-height: 44px;
 }
 
 img { max-width: 100%; }
 
-::-moz-selection { background: #a93a52; color: #fff; text-shadow: none; }
-::selection { background: #a93a52; color: #fff; text-shadow: none; }
+::-moz-selection { background: var(--ect-accent); color: var(--ect-text-light); text-shadow: none; }
+::selection { background: var(--ect-accent); color: var(--ect-text-light); text-shadow: none; }
 
 
 /***** Top menu *****/
 
 .navbar {
-	background: #333;
-	background: rgba(51, 51, 51, 0.7);
+	background: var(--ect-bg-dark);
+	background: var(--ect-bg-dark-translucent);
 	border: 0;
 	-o-transition: all .3s; -moz-transition: all .3s; -webkit-transition: all .3s; -ms-transition: all .3s; transition: all .3s;
 }
 
 ul.navbar-nav {
 	font-size: 14px;
-	color: #fff;
+	color: var(--ect-text-light);
 }
 
 .navbar-inverse ul.navbar-nav li { padding-top: 8px; padding-bottom: 8px; }
 
 .navbar-inverse ul.navbar-nav li .li-text { margin-right: 10px; opacity: 0.8; }
 
-.navbar-inverse ul.navbar-nav li a { display: inline; padding: 0; color: #fff; }
-.navbar-inverse ul.navbar-nav li a:hover { color: #fff; opacity: 1; border-bottom: 1px dotted #fff; }
-.navbar-inverse ul.navbar-nav li a:focus { color: #fff; outline: 0; opacity: 1; border-bottom: 1px dotted #fff; }
+.navbar-inverse ul.navbar-nav li a { display: inline; padding: 0; color: var(--ect-text-light); }
+.navbar-inverse ul.navbar-nav li a:hover { color: var(--ect-text-light); opacity: 1; border-bottom: 1px dotted var(--ect-text-light); }
+.navbar-inverse ul.navbar-nav li a:focus { color: var(--ect-text-light); outline: 0; opacity: 1; border-bottom: 1px dotted var(--ect-text-light); }
 
 .navbar-inverse ul.navbar-nav li .li-social a {
 	margin: 0 7px;
 	font-size: 28px;
 	vertical-align: middle;
 }
-.navbar-inverse ul.navbar-nav li .li-social a:hover, 
-.navbar-inverse ul.navbar-nav li .li-social a:focus { border: 0; color: #a93a52; }
+.navbar-inverse ul.navbar-nav li .li-social a:hover,
+.navbar-inverse ul.navbar-nav li .li-social a:focus { border: 0; color: var(--ect-accent); }
 
 .navbar>.container .navbar-brand { margin-left: 0; }
 
@@ -72,15 +119,15 @@ ul.navbar-nav {
 }
 .description-title { padding-bottom: 10px; }
 .description-text { opacity: 0.8; }
-.description-text a { color: #fff; border: 0; }
+.description-text a { color: var(--ect-text-light); border: 0; }
 .description-text a:hover,
-.description-text a:focus { color: #fff; border-bottom: 1px dotted #fff; }
+.description-text a:focus { color: var(--ect-text-light); border-bottom: 1px dotted var(--ect-text-light); }
 .description-text .divider-1 { margin-top: 50px; }
 .msf-container { padding-bottom: 80px; text-align: center; }
 .msf-title h3 { padding-bottom: 10px; font-weight: 700; }
 .msf-title p { opacity: 0.8; }
-.msf-form h4 {margin-top: 20px; margin-bottom: 30px; font-weight: 700; line-height: 26px;}
-.msf-form h4 .step { color: #aaa; }
+.msf-form h4 { margin-top: 20px; margin-bottom: 30px; font-weight: 700; line-height: 26px; }
+.msf-form h4 .step { color: var(--ect-text-muted); }
 .msf-form form fieldset { display: none; overflow: hidden; }
 .msf-form form input[type="text"] { width: 400px; margin-left: 5px; margin-right: 5px; }
 .msf-form form input[type="date"] { width: 400px; margin-left: 5px; margin-right: 5px; }
@@ -98,58 +145,60 @@ ul.navbar-nav {
 
 /* Button Designs */
 
-.btn{
+.btn {
 	margin-left: 10px;
 }
 
-.btn.view-payroll, .btn.btn-primary, #claimButton, .btn.update-btn, .btn.add-btn, .btn.update-status-btn{
-    border-radius: 5px !important;
-    padding: 6px 22px !important;
-    background-color: #1d4bb2 !important;
-    border-color: #1d4bb6 !important;
-    color: #fff !important;
-    min-width: 100px;
-    letter-spacing: 0.3px;
+.btn.view-payroll, .btn.btn-primary, #claimButton, .btn.update-btn, .btn.add-btn, .btn.update-status-btn {
+	border-radius: var(--ect-radius-btn) !important;
+	padding: 6px 22px !important;
+	background-color: var(--ect-btn-blue) !important;
+	border-color: var(--ect-btn-blue) !important;
+	color: var(--ect-text-light) !important;
+	min-width: 100px;
+	letter-spacing: 0.3px;
 }
 
 .btn.btn-warning.replacement-status-btn {
-    border-radius: 5px !important;
-    padding: 6px 22px !important;
-    background-color: #F59E0B !important;
-    border-color: #F59E0B !important;
-    color: #fff !important;
-    min-width: 100px;
-    letter-spacing: 0.3px;
+	border-radius: var(--ect-radius-btn) !important;
+	padding: 6px 22px !important;
+	background-color: var(--ect-btn-warning) !important;
+	border-color: var(--ect-btn-warning) !important;
+	color: var(--ect-text-light) !important;
+	min-width: 100px;
+	letter-spacing: 0.3px;
 }
 
 .btn.btn-warning.correction-status-btn {
-    border-radius: 5px !important;
-    padding: 6px 22px !important;
-    background-color: #EAB308!important;
-    border-color: #EAB308 !important;
-    color: #fff !important;
-    min-width: 100px;
-    letter-spacing: 0.3px;
+	border-radius: var(--ect-radius-btn) !important;
+	padding: 6px 22px !important;
+	background-color: var(--ect-btn-caution) !important;
+	border-color: var(--ect-btn-caution) !important;
+	color: var(--ect-text-light) !important;
+	min-width: 100px;
+	letter-spacing: 0.3px;
 }
 
 .btn.btn-danger {
-    border-radius: 5px !important;
-    padding: 6px 22px !important;
-    background-color: #DC2626!important;
-    border-color: #DC2626 !important;
-    color: #fff !important;
-    min-width: 100px;
-    letter-spacing: 0.3px;
+	border-radius: var(--ect-radius-btn) !important;
+	padding: 6px 22px !important;
+	background-color: var(--ect-btn-danger) !important;
+	border-color: var(--ect-btn-danger) !important;
+	color: var(--ect-text-light) !important;
+	min-width: 100px;
+	letter-spacing: 0.3px;
 }
-.table{
-    background-color: #fff;
+
+.table {
+	background-color: var(--ect-card-bg);
 }
-.btn.btn-secondary-close{
-    border-radius: 5px !important;
-    padding: 6px 22px !important;
-    background-color: #6B7280!important;
-    border-color: #6B7280 !important;
-    color: #fff !important;
-    min-width: 100px;
-    letter-spacing: 0.3px;
+
+.btn.btn-secondary-close {
+	border-radius: var(--ect-radius-btn) !important;
+	padding: 6px 22px !important;
+	background-color: var(--ect-btn-secondary) !important;
+	border-color: var(--ect-btn-secondary) !important;
+	color: var(--ect-text-light) !important;
+	min-width: 100px;
+	letter-spacing: 0.3px;
 }
