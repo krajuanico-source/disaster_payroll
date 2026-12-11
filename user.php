@@ -12,9 +12,11 @@ error_reporting(0);
 	
 	$sql_user = "SELECT empname, user_type, payroll_no 
              FROM lib_users 
-             WHERE empid = '$emm'";
-
-        $result_user = $conn->query($sql_user);
+             WHERE empid = ?";
+	$stmt_user = $conn->prepare($sql_user);
+	$stmt_user->bind_param("s", $emm);
+	$stmt_user->execute();
+	$result_user = $stmt_user->get_result();
 
         if ($result_user && $row = $result_user->fetch_assoc()) {
             $empname   = $row['empname'];
@@ -25,6 +27,43 @@ error_reporting(0);
             $user_type = '';
             $payrollNo = '';
         }
+	$stmt_user->close();
+
+	// Protected accounts: every Team Leader account (including the logged-in one)
+	// cannot be updated or overwritten from this page.
+	$protectedIds = array(strtolower(trim((string)$emm)));
+	$stmt_tl = $conn->prepare("SELECT empid FROM lib_users WHERE LOWER(TRIM(user_type)) = 'team leader'");
+	$stmt_tl->execute();
+	$res_tl = $stmt_tl->get_result();
+	while ($res_tl && $tl = $res_tl->fetch_assoc()) {
+		$protectedIds[] = strtolower(trim((string)$tl['empid']));
+	}
+	$stmt_tl->close();
+	$protectedIds = array_values(array_unique($protectedIds));
+
+	// Target payroll for "Set All": prefer this Team Leader's payrolls, then an OPEN payroll,
+	// then the highest payroll no. (falls back to the whole table if none match).
+	$targetPayrollNo   = '';
+	$targetPayrollDisp = '';
+	$targetIsOpen      = false;
+	$stmt_target = $conn->prepare("SELECT payroll_no,
+	                                      LPAD(payroll_no, 6, '0') AS payroll_no_disp,
+	                                      (LOWER(TRIM(payroll_status)) = 'open') AS is_open
+	                               FROM tbl_payroll_list
+	                               WHERE payroll_no IS NOT NULL AND payroll_no > 0
+	                               ORDER BY (team_leader = ?) DESC,
+	                                        (LOWER(TRIM(payroll_status)) = 'open') DESC,
+	                                        payroll_no DESC
+	                               LIMIT 1");
+	$stmt_target->bind_param("s", $emm);
+	$stmt_target->execute();
+	$res_target = $stmt_target->get_result();
+	if ($res_target && $tr = $res_target->fetch_assoc()) {
+		$targetPayrollNo   = (string)(int)$tr['payroll_no'];
+		$targetPayrollDisp = $tr['payroll_no_disp'];
+		$targetIsOpen      = ((int)$tr['is_open'] === 1);
+	}
+	$stmt_target->close();
 ?>
 
 <html lang="en">
@@ -101,7 +140,7 @@ error_reporting(0);
 			text-align: center;
 			vertical-align: middle;
 		}
-		.btn.view-payroll, .btn.btn-primary, #claimButton, .btn.update-btn, .btn.add-btn{
+		.btn.view-payroll, .btn.btn-primary, #claimButton, .btn.update-btn, .btn.add-btn, .btn.latest-payroll-btn{
 			border-radius: 5px !important;
 			padding: 6px 22px !important;
 			background-color: #1d4bb2 !important;
@@ -109,6 +148,29 @@ error_reporting(0);
 			color: #fff !important;
 			min-width: 100px;
 			letter-spacing: 0.3px;
+		}
+		.btn.latest-payroll-btn {
+			margin-left: 8px;
+		}
+		.btn.latest-payroll-btn[disabled] {
+			opacity: 0.65;
+		}
+		/* Team Leader rows (pinned on top) */
+		#userTable tbody tr.tl-row td {
+			background-color: #eef3fc !important;
+			font-weight: 600;
+		}
+		/* Locked (Team Leader) rows */
+		.btn.locked-btn {
+			border-radius: 5px !important;
+			padding: 6px 22px !important;
+			background-color: #9aa4b2 !important;
+			border-color: #9aa4b2 !important;
+			color: #fff !important;
+			min-width: 100px;
+			letter-spacing: 0.3px;
+			cursor: not-allowed !important;
+			opacity: 0.8;
 		}
 	</style>
 </head>
@@ -240,7 +302,7 @@ error_reporting(0);
 						<tr hidden>
 							<td width="30%"><label style="font-size: 20px; font-family: Arial Narrow;">Payroll Date</label></td>
 							<td width="70%">
-								<input type="text" class="form-control" name="payroll_no" id="payroll_no" value="<?php echo $payrollNo;?>"/>
+								<input type="text" class="form-control" name="payroll_no" id="payroll_no" value="<?php echo htmlspecialchars($payrollNo ?? '', ENT_QUOTES);?>"/>
 							</td>
 						</tr>
 					</table>
@@ -283,10 +345,19 @@ error_reporting(0);
 				<div class="container-fluid">
 					<div class="row" style="margin-bottom:10px;">
 						<div class="col-md-12">
-							<!-- Same as fund_source: btn btn-primary -->
 							<button type="button" class="btn add-btn">
 								Add New User
 							</button>
+							<?php if ($user_type == 'Team Leader') {
+								$targetLabel = $targetIsOpen ? 'Open Payroll' : 'Latest Payroll';
+							?>
+							<button type="button" class="btn latest-payroll-btn"
+								data-target="<?php echo htmlspecialchars($targetPayrollDisp, ENT_QUOTES); ?>"
+								data-kind="<?php echo $targetIsOpen ? 'open' : 'latest'; ?>"
+								<?php echo ($targetPayrollNo === '') ? 'disabled title="No payroll found in the payroll list"' : ''; ?>>
+								Set all users to <?php echo $targetLabel; ?><?php echo ($targetPayrollNo !== '') ? ' (' . htmlspecialchars($targetPayrollDisp) . ')' : ''; ?>
+							</button>
+							<?php } ?>
 						</div>
 					</div>
 					<div class="table-responsive">
@@ -300,27 +371,48 @@ error_reporting(0);
 								<th style="width:15%;">Team Leader</th>
 								<th style="width:15%;">Payroll No.</th>
 								<th style="width:10%; text-align:center;">Action</th>
+								<th>TL</th>
 							</tr>
 						</thead>
 						<tbody>
 							<?php
-							$sql = "SELECT * FROM lib_users WHERE team_leader='$emm'";
-							$result = mysqli_query($conn, $sql);
-							while ($row = mysqli_fetch_assoc($result)) {
-								echo "<tr>";
+							// Team Leader accounts first, then everyone else by name
+							$stmt_list = $conn->prepare("SELECT * FROM lib_users
+							                             WHERE team_leader = ?
+							                             ORDER BY (LOWER(TRIM(user_type)) = 'team leader' OR empid = ?) DESC,
+							                                      empname ASC");
+							$stmt_list->bind_param("ss", $emm, $emm);
+							$stmt_list->execute();
+							$result = $stmt_list->get_result();
+							while ($row = $result->fetch_assoc()) {
+								$rowId       = strtolower(trim((string)$row['empid']));
+								$isTLAccount = (strtolower(trim((string)$row['user_type'])) === 'team leader')
+								               || in_array($rowId, $protectedIds, true);
+
+								echo $isTLAccount ? "<tr class='tl-row'>" : "<tr>";
 								echo "<td style='vertical-align:middle;'>" . htmlspecialchars($row['empid']) . "</td>";
 								echo "<td style='vertical-align:middle;'>" . htmlspecialchars($row['empname']) . "</td>";
 								echo "<td style='vertical-align:middle;'>" . htmlspecialchars($row['user_type']) . "</td>";
 								echo "<td style='vertical-align:middle;'>" . htmlspecialchars($row['team_leader']) . "</td>";
 								echo "<td style='vertical-align:middle;'>" . htmlspecialchars($row['payroll_no']) . "</td>";
-								echo "<td style='text-align:center; vertical-align:middle;'>
-										<button class='btn update-btn'
-											data-empid='" . htmlspecialchars($row['empid'], ENT_QUOTES) . "'
-											data-user_type='" . htmlspecialchars($row['user_type'], ENT_QUOTES) . "'
-											data-empname='" . htmlspecialchars($row['empname'], ENT_QUOTES) . "'>Update</button>
-									  </td>";
+								if ($isTLAccount) {
+									echo "<td style='text-align:center; vertical-align:middle;'>
+											<button type='button' class='btn locked-btn' disabled
+												title='Team Leader accounts cannot be edited'>Locked</button>
+										  </td>";
+								} else {
+									echo "<td style='text-align:center; vertical-align:middle;'>
+											<button class='btn update-btn'
+												data-empid='" . htmlspecialchars($row['empid'], ENT_QUOTES) . "'
+												data-user_type='" . htmlspecialchars($row['user_type'], ENT_QUOTES) . "'
+												data-empname='" . htmlspecialchars($row['empname'], ENT_QUOTES) . "'>Update</button>
+										  </td>";
+								}
+								// Hidden sort key: 1 = Team Leader (pinned on top), 0 = others
+								echo "<td>" . ($isTLAccount ? '1' : '0') . "</td>";
 								echo "</tr>";
 							}
+							$stmt_list->close();
 							?>
 						</tbody>
 					</table>
@@ -337,6 +429,13 @@ error_reporting(0);
 <script src="assets/js/demo.js"></script>
 
 <script>
+	// Team Leader accounts that may not be updated or overwritten from this page
+	var PROTECTED_IDS = <?php echo json_encode($protectedIds); ?>;
+
+	function isProtectedId(id) {
+		return PROTECTED_IDS.indexOf(String(id || '').trim().toLowerCase()) !== -1;
+	}
+
 	$(document).ready(function() {
 		$('#userTable').DataTable({
 			"columnDefs": [
@@ -345,8 +444,12 @@ error_reporting(0);
 				{ "width": "15%", "targets": 2 },
 				{ "width": "15%", "targets": 3 },
 				{ "width": "15%", "targets": 4 },
-				{ "width": "10%", "targets": 5, "orderable": false }
+				{ "width": "10%", "targets": 5, "orderable": false },
+				{ "targets": 6, "visible": false, "searchable": false }
 			],
+			// Team Leader rows stay on top no matter which column is sorted
+			"orderFixed": { "pre": [6, "desc"] },
+			"order": [],
 			"autoWidth": false
 		});
 	});
@@ -361,7 +464,13 @@ error_reporting(0);
 			var empname  = $(this).data('empname');
 			var userType = $(this).data('user_type');
 
-			$('#empid').val(empid);
+			if (isProtectedId(empid) || String(userType).trim().toLowerCase() === 'team leader') {
+				alert('Team Leader accounts cannot be edited.');
+				return;
+			}
+
+			// Employee ID is the key being updated, so it cannot be changed here
+			$('#empid').val(empid).prop('readonly', true);
 			$('#empname').val(empname);
 			$('#user_type').val(userType);
 			$('#emppass').val('dswd12345');
@@ -381,6 +490,12 @@ error_reporting(0);
 
 			if (!empid || !empname || !emppass || !selectedType) {
 				alert('Please fill in all required fields.');
+				return;
+			}
+
+			// Block saving over a Team Leader account (e.g. typing a TL's ID in "Add New User")
+			if (isProtectedId(empid)) {
+				alert('This Employee ID belongs to a Team Leader account and cannot be edited.');
 				return;
 			}
 
@@ -414,6 +529,43 @@ error_reporting(0);
 			$('#emppass').val('dswd12345');
 			$('#assignUserModalLabel').text('Add New User');
 			$('#assignUserModal').modal('show');
+		});
+
+		// Set all users to the open payroll (or the latest if none is open)
+		$('.latest-payroll-btn').click(function() {
+			var $btn   = $(this);
+			var target = String($btn.data('target') || '');
+			var kind   = $btn.data('kind') === 'open' ? 'open' : 'latest';
+			var label  = $btn.text();
+
+			if (!target) {
+				alert('No payroll found in the payroll list.');
+				return;
+			}
+			if (!confirm('Set the payroll no. of all your users to the ' + kind + ' payroll (' + target + ')?')) {
+				return;
+			}
+
+			$btn.prop('disabled', true).text('Updating...');
+
+			$.ajax({
+				url: 'update_all_payroll.php',
+				type: 'POST',
+				dataType: 'json',
+				success: function(res) {
+					if (res && res.success) {
+						alert('Payroll no. set to ' + res.payroll_no + ' (' + res.kind + ') for ' + res.updated + ' user(s).');
+						location.reload();
+					} else {
+						alert((res && res.message) ? res.message : 'Payroll no. was not updated.');
+						$btn.prop('disabled', false).text(label);
+					}
+				},
+				error: function() {
+					alert('Could not reach the server. Payroll no. was not updated.');
+					$btn.prop('disabled', false).text(label);
+				}
+			});
 		});
 
 	});
